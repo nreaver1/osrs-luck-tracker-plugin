@@ -145,9 +145,11 @@ final class LogPageSnapshot
     }
 
     /**
-     * Combines two reads of the same page. The log only ever grows, so the
-     * larger of each number is the newer one; a read that caught a slot
-     * still faded (see readCollectionLogPage) doesn't lower it.
+     * This read combined with an earlier one of the same page. This read's
+     * kill count wins even when it's lower, so a wrong saved count is
+     * corrected by opening the page again. Quantities only ever grow, so
+     * the larger is kept: a read that caught a slot still faded (see
+     * readCollectionLogPage) doesn't lower it.
      */
     LogPageSnapshot merge(LogPageSnapshot other)
     {
@@ -160,7 +162,7 @@ final class LogPageSnapshot
         Integer shown = obtainedShown == null ? other.obtainedShown
             : other.obtainedShown == null ? obtainedShown
             : Integer.valueOf(Math.max(obtainedShown, other.obtainedShown));
-        return new LogPageSnapshot(Math.max(kc, other.kc), merged, shown);
+        return new LogPageSnapshot(kc, merged, shown);
     }
 
     /** Quantity for the item, or null if it wasn't captured (unobtained or stackable). */
