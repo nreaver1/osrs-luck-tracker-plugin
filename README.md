@@ -112,7 +112,8 @@ sending anything.
 - **A drop counts if it follows a kill-count message** within 60
   seconds, or 10 minutes after a raid, since raid loot comes from the
   chest. Floor loot enters your log when you pick it up, so pick it up
-  promptly.
+  promptly. Chests that print the count just after the item (Moons of
+  Peril) work too.
 - **Items shared between bosses** (godsword shards, Dragon pickaxe,
   Virtus and similar) can't be imported automatically, because the log
   shows them on every page that lists them. Add them one at a time with
@@ -142,7 +143,9 @@ The rest of this README covers how the plugin works internally.
 3. Watches chat for the collection log popup message ("New item added
    to your collection log: X") and, if it happened within 60 seconds of
    a kill-count message (10 minutes after a raid completion, since raid
-   loot is claimed from the chest later), resolves the item name to an
+   loot is claimed from the chest later) or a few ticks before one (the
+   Lunar Chest prints its count after the item; `DropMatcher` pairs
+   them), resolves the item name to an
    item ID and calls `/ingest-drop` with the item, source, and KC at the
    time. Once it's recorded, the plugin adds the same luck line to chat
    that checking the slot in the collection log would ("first obtained

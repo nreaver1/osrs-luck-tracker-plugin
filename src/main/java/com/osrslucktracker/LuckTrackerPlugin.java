@@ -66,21 +66,6 @@ import java.util.regex.Pattern;
 )
 public class LuckTrackerPlugin extends Plugin
 {
-    // How long after a kill-count message we'll still attribute a
-    // collection log drop to that kill. Loot that lands on the floor only
-    // enters the log when it's picked up, which can be well after the
-    // kill-count message, so this is a generous margin; the server rejects
-    // any item with no drop rate from the boss, so a stray non-boss item
-    // can't be misattributed. Drops from non-boss sources (clues, skilling,
-    // minigames that don't print a "kill count" message) will not match
-    // any recent kill context and are intentionally skipped — see the
-    // KNOWN LIMITATIONS note in the README.
-    private static final long KILL_CONTEXT_WINDOW_MS = 60_000;
-    // Raid uniques arrive when the player loots the reward chest, which
-    // can be well after the completion-count message. A later kill-count
-    // message replaces the context, and the server rejects any item that
-    // has no drop rate from the raid.
-    private static final long RAID_CONTEXT_WINDOW_MS = 10 * 60_000;
     // ApiClient doesn't report register failures back, so space out
     // retries instead of sending a new request every tick.
     private static final long REGISTER_RETRY_MS = 60_000;
@@ -175,9 +160,7 @@ public class LuckTrackerPlugin extends Plugin
     private String luckResultsAccount = null;
     private List<PlayerLuckResponse.Result> luckResults = null;
     private boolean luckFetchInFlight = false;
-    private String lastKillSource = null;
-    private long lastKillTimestampMs = 0;
-    private long lastKillWindowMs = KILL_CONTEXT_WINDOW_MS;
+    private final DropMatcher dropMatcher = new DropMatcher();
 
     // A player with both the chat and popup notification on gets each
     // drop twice; the second one within DUPLICATE_DROP_MS is ignored.
@@ -272,7 +255,7 @@ public class LuckTrackerPlugin extends Plugin
         sessionLogSlots.clear();
         luckResults = null;
         luckResultsAccount = null;
-        lastKillSource = null;
+        dropMatcher.reset();
         obtainedByPage.clear();
         snapshotByPage.clear();
         scannedAccountHash = null;
@@ -317,6 +300,7 @@ public class LuckTrackerPlugin extends Plugin
                 registeredAccountHash = null;
                 lastRegisterAttemptMs = 0;
                 clearCollectionLogScan();
+                dropMatcher.clearPending();
                 resetSessionKillCounts();
                 break;
             default:
@@ -341,6 +325,10 @@ public class LuckTrackerPlugin extends Plugin
         }
         announceAccount();
         syncSettings();
+        for (DropMatcher.Match match : dropMatcher.onTick())
+        {
+            recordDrop(match);
+        }
         if (!pendingKc.isEmpty() && System.currentTimeMillis() - lastKcSendMs >= KC_SEND_INTERVAL_MS)
         {
             sendPendingKillCounts();
@@ -954,9 +942,7 @@ public class LuckTrackerPlugin extends Plugin
             queueKillCount(killCount);
             sessionKillCounts.merge(killCount.source, 1, Integer::sum);
             showSessionKillCounts();
-            lastKillSource = killCount.source;
-            lastKillTimestampMs = System.currentTimeMillis();
-            lastKillWindowMs = killCount.isRaid() ? RAID_CONTEXT_WINDOW_MS : KILL_CONTEXT_WINDOW_MS;
+            dropMatcher.onKill(killCount, System.currentTimeMillis());
             return;
         }
 
@@ -1125,8 +1111,6 @@ public class LuckTrackerPlugin extends Plugin
 
     private void handleCollectionLogDrop(String itemName)
     {
-        // Skips are logged at info: a drop lost here is lost for good, and
-        // debug output is hidden in a normal client.
         long now = System.currentTimeMillis();
         if (itemName.equalsIgnoreCase(lastDropItem) && now - lastDropTimestampMs <= DUPLICATE_DROP_MS)
         {
@@ -1136,24 +1120,17 @@ public class LuckTrackerPlugin extends Plugin
         lastDropItem = itemName;
         lastDropTimestampMs = now;
 
-        if (lastKillSource == null || now - lastKillTimestampMs > lastKillWindowMs)
-        {
-            log.debug(
-                "Collection log drop '{}' had no recent boss-kill context (last kill: {}, {} ms ago) — "
-                    + "skipping (likely a non-boss source this plugin doesn't track yet)",
-                itemName, lastKillSource, lastKillSource == null ? -1 : now - lastKillTimestampMs
-            );
-            return;
-        }
+        // Recorded at the end of the tick (recordDrop), once a kill count
+        // printed after the drop has had the chance to arrive.
+        dropMatcher.onDrop(itemName, now);
+    }
 
-        Integer kcAtDrop = bossKillCounts.get(lastKillSource);
-        if (kcAtDrop == null)
-        {
-            log.debug("Collection log drop '{}' skipped: no kill count stored for {}", itemName, lastKillSource);
-            return;
-        }
-
-        String sourceName = lastKillSource;
+    /** Resolves and submits a drop that has been paired with its kill. */
+    private void recordDrop(DropMatcher.Match match)
+    {
+        String itemName = match.itemName;
+        String sourceName = match.source;
+        int kcAtDrop = match.kc;
         sessionLogSlots.computeIfAbsent(sourceName, k -> new ArrayList<>())
             .add(itemName + " (" + kcAtDrop + " kc)");
         showSessionKillCounts();
