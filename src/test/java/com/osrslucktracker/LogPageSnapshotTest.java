@@ -90,7 +90,7 @@ class LogPageSnapshotTest
     }
 
     @Test
-    void mergeKeepsTheLargerOfEachNumber()
+    void mergeKeepsTheLargerQuantities()
     {
         Map<Integer, Integer> first = new HashMap<>();
         first.put(1, 2);
@@ -106,5 +106,13 @@ class LogPageSnapshotTest
         assertEquals(Integer.valueOf(1), merged.quantityOf(2));
         assertEquals(Integer.valueOf(1), merged.quantityOf(3));
         assertNull(merged.quantityOf(4));
+    }
+
+    @Test
+    void mergeTakesTheNewerKillCountEvenWhenLower()
+    {
+        // Araxxor once saved with another page's 15 kills.
+        LogPageSnapshot wrong = new LogPageSnapshot(15, Collections.emptyMap(), 0);
+        assertEquals(0, new LogPageSnapshot(0, Collections.emptyMap(), 0).merge(wrong).kc);
     }
 }

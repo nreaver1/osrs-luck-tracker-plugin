@@ -17,6 +17,7 @@ import net.runelite.api.events.ScriptPreFired;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.VarClientID;
+import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
@@ -175,6 +176,7 @@ public class LuckTrackerPlugin extends Plugin
     // Written on the client thread, read by the panel on the EDT.
     private final Map<String, Set<Integer>> obtainedByPage = new ConcurrentHashMap<>();
     private final Map<String, LogPageSnapshot> snapshotByPage = new ConcurrentHashMap<>();
+    private final LogPageSettler logPageSettler = new LogPageSettler();
     private final Set<String> mismatchWarnedPages = new HashSet<>();
     private final Set<String> noSnapshotLoggedPages = new HashSet<>();
     private volatile CollectionLogIndex collectionLogIndex;
@@ -258,6 +260,7 @@ public class LuckTrackerPlugin extends Plugin
         dropMatcher.reset();
         obtainedByPage.clear();
         snapshotByPage.clear();
+        logPageSettler.reset();
         scannedAccountHash = null;
         adventureLogOwner = null;
         registeredAccountHash = null;
@@ -292,6 +295,8 @@ public class LuckTrackerPlugin extends Plugin
             case LOADING:
             case HOPPING:
                 adventureLogOwner = null;
+                // Without the owner, a page still waiting could be someone else's.
+                logPageSettler.reset();
                 break;
             case LOGIN_SCREEN:
                 sendPendingKillCounts();
@@ -345,6 +350,7 @@ public class LuckTrackerPlugin extends Plugin
                 adventureLogOwner = owner;
             }
         }
+        tickCollectionLogPage();
     }
 
     @Subscribe
@@ -431,8 +437,8 @@ public class LuckTrackerPlugin extends Plugin
 
     /**
      * Fires after the game's own script finishes drawing a collection log
-     * page. Nothing here is guessed: the item widgets are what the game
-     * just drew, and an obtained slot is drawn at full opacity (0), a
+     * page; the page is read a tick or two later, once it has settled.
+     * Nothing here is guessed: the item widgets are what the game just drew, and an obtained slot is drawn at full opacity (0), a
      * missing one faded. RuneLite's built-in Chat Commands plugin reads
      * the "All Pets" page the exact same way, so this hook is kept
      * working by RuneLite itself across game updates.
@@ -445,8 +451,39 @@ public class LuckTrackerPlugin extends Plugin
     {
         if (event.getScriptId() == ScriptID.COLLECTION_DRAW_LIST)
         {
+            logPageSettler.drawn(logPageCounters());
+        }
+    }
+
+    /**
+     * Reads the drawn page once it has settled (see {@link LogPageSettler}).
+     * A page left sooner stays unread, so the panel still asks for it.
+     */
+    private void tickCollectionLogPage()
+    {
+        if (!logPageSettler.isWaiting())
+        {
+            return;
+        }
+        String title = openLogPageTitle();
+        if (title == null)
+        {
+            logPageSettler.reset();
+        }
+        else if (logPageSettler.settled(title, openLogPageHeaderLines(), logPageCounters()))
+        {
             readCollectionLogPage();
         }
+    }
+
+    /** The open log page's kill counts, in the variables every page shares. */
+    private int[] logPageCounters()
+    {
+        return new int[]{
+            client.getVarpValue(VarPlayerID.COLLECTION_CATEGORY_COUNT),
+            client.getVarpValue(VarPlayerID.COLLECTION_CATEGORY_COUNT2),
+            client.getVarpValue(VarPlayerID.COLLECTION_CATEGORY_COUNT3),
+        };
     }
 
     @Subscribe
@@ -818,6 +855,7 @@ public class LuckTrackerPlugin extends Plugin
     {
         obtainedByPage.clear();
         snapshotByPage.clear();
+        logPageSettler.reset();
         mismatchWarnedPages.clear();
         noSnapshotLoggedPages.clear();
         scannedAccountHash = null;

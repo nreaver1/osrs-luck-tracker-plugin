@@ -202,6 +202,12 @@ on anything fragile, and fails closed when something does change:
   points-dependent number of rolls), for stackable slots (their quantity counts items, not drops),
   and for shared items (their quantity spans every source). Items
   imported before snapshots existed are offered as "Add luck estimates".
+- **Settled pages only.** The game keeps the open page's kill count in a
+  variable every page shares, so a page drawn mid-switch can show the
+  previous page's count. A page is read once its header has held for two
+  game ticks and those variables haven't changed since it was drawn
+  (`LogPageSettler`); one left sooner stays on the "still to open" list.
+  A newer read replaces the saved kill count, even with a lower one.
 - **Still hunting.** The empty slots on those same pages become the
   site's "still hunting" list (`BackfillPlanner.planHunting`, sent to
   `/sync-hunting` from the same button). Only flat-rate catalog items on
